@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<title>Pawn Chess Online</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+body{margin:0;font-family:sans-serif;background:#111;color:#eee}
+.hidden{display:none}
+button{padding:10px 14px;margin:6px;font-size:16px;cursor:pointer}
+input{padding:8px;margin:6px;font-size:16px}
+#app{max-width:900px;margin:auto;padding:16px}
+.card{background:#1e1e1e;border-radius:8px;padding:16px;margin:10px 0}
+.board{display:grid;grid-template-columns:repeat(8,1fr);width:320px}
+.cell{width:40px;height:40px;display:flex;align-items:center;justify-content:center}
+.white{background:#eee}
+.black{background:#555}
+.pw{background:#fff;color:#000;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-weight:bold}
+.pb{background:#000;color:#fff;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-weight:bold}
+.top{display:flex;justify-content:space-between;align-items:center}
+</style>
+</head>
+<body>
+<div id="app">
+
+<!-- 로그인 -->
+<div id="login" class="card">
+<h2>이메일 링크 로그인</h2>
+<input id="email" placeholder="이메일" />
+<input id="nickname" placeholder="닉네임 (최초 1회)" />
+<button onclick="sendLink()">로그인 링크 보내기</button>
+<p id="loginMsg"></p>
+</div>
+
+<!-- 로비 -->
+<div id="lobby" class="card hidden">
+<div class="top">
+<h2 id="profile"></h2>
+<button onclick="logout()">로그아웃</button>
+</div>
+<button onclick="playAI()">컴퓨터와 플레이</button>
+<button onclick="soloPlay()">혼자서 플레이</button>
+<button onclick="match()">다른 사람과 플레이</button>
+<p id="lobbyMsg"></p>
+</div>
+
+<!-- 게임 -->
+<div id="game" class="card hidden">
+<h2 id="gameTitle"></h2>
+<div id="board" class="board"></div>
+<button onclick="exitGame()">나가기</button>
+</div>
+
+</div>
+
+<script type="module">
+// ================= Firebase SDK =================
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getAuth, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import { getDatabase, ref, set, get, onValue, remove } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+// 🔧 Firebase 설정 (네 콘솔 값으로 교체)
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "pawn-game.firebaseapp.com",
+  databaseURL: "https://pawn-game-default-rtdb.firebaseio.com",
+  projectId: "pawn-game"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getDatabase(app);
+
+// ================= 로그인 =================
+const actionCodeSettings = {
+  url: 'https://jinxing10292-beep.github.io/',
+  handleCodeInApp: true
+};
+
+window.sendLink = ()=>{
+  const emailVal = email.value.trim();
+  if(!emailVal) return;
+  sendSignInLinkToEmail(auth, emailVal, actionCodeSettings).then(()=>{
+    localStorage.setItem('emailForSignIn', emailVal);
+    loginMsg.textContent = '이메일을 확인하세요';
+  });
+};
+
+if(isSignInWithEmailLink(auth, location.href)){
+  const savedEmail = localStorage.getItem('emailForSignIn');
+  if(savedEmail) signInWithEmailLink(auth, savedEmail, location.href);
+}
+
+onAuthStateChanged(auth, user=>{
+  if(user){
+    login.classList.add('hidden');
+    lobby.classList.remove('hidden');
+    const name = nickname.value || user.email;
+    profile.textContent = `닉네임: ${name}`;
+    set(ref(db,'users/'+user.uid),{nickname:name});
+  } else {
+    login.classList.remove('hidden');
+    lobby.classList.add('hidden');
+  }
+});
+
+window.logout = ()=>{
+  signOut(auth);
+};
+
+// ================= 로비 =================
+window.playAI = ()=>startGame('컴퓨터와 플레이');
+window.soloPlay = ()=>startGame('혼자서 플레이');
+
+// ================= 온라인 매칭 =================
+let roomId = null;
+window.match = ()=>{
+  const q = ref(db,'queue/waiting');
+  get(q).then(s=>{
+    if(!s.exists()){
+      set(q,auth.currentUser.uid);
+      lobbyMsg.textContent='상대 대기 중...';
+    } else {
+      const other = s.val();
+      remove(q);
+      roomId = 'room_'+Date.now();
+      set(ref(db,'rooms/'+roomId),{
+        players:{white:other, black:auth.currentUser.uid},
+        board:initBoard(),
+        turn:'W'
+      });
+      joinRoom(roomId);
+    }
+  });
+};
+
+function joinRoom(id){
+  startGame('온라인 대전');
+  onValue(ref(db,'rooms/'+id),s=>{
+    if(!s.exists()) return;
+    board = s.val().board;
+    draw();
+  });
+}
+
+// ================= 게임 로직 (기본) =================
+let board=[];
+
+function initBoard(){
+  const b=[];
+  for(let y=0;y<8;y++){
+    b[y]=[];
+    for(let x=0;x<8;x++){
+      if(y===1) b[y][x]='B';
+      else if(y===6) b[y][x]='W';
+      else b[y][x]=null;
+    }
+  }
+  return b;
+}
+
+function startGame(title){
+  lobby.classList.add('hidden');
+  game.classList.remove('hidden');
+  gameTitle.textContent = title;
+  board = initBoard();
+  draw();
+}
+
+function draw(){
+  boardEl.innerHTML='';
+  for(let y=0;y<8;y++){
+    for(let x=0;x<8;x++){
+      const c=document.createElement('div');
+      c.className='cell '+((x+y)%2?'black':'white');
+      const p=board[y][x];
+      if(p){
+        const d=document.createElement('div');
+        d.className=p==='W'?'pw':'pb';
+        d.textContent='P';
+        c.appendChild(d);
+      }
+      boardEl.appendChild(c);
+    }
+  }
+}
+
+window.exitGame = ()=>{
+  game.classList.add('hidden');
+  lobby.classList.remove('hidden');
+};
+
+// ================= DOM =================
+const email = document.getElementById('email');
+const nickname = document.getElementById('nickname');
+const loginMsg = document.getElementById('loginMsg');
+const lobbyMsg = document.getElementById('lobbyMsg');
+const boardEl = document.getElementById('board');
+</script>
+</body>
+</html>
